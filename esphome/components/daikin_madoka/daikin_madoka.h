@@ -37,6 +37,7 @@ struct Query {
 
 class DaikinMadoka final : public climate::Climate, public esphome::ble_client::BLEClientNode, public PollingComponent {
  public:
+  void set_vmc_mode(bool vmc_mode) { this->vmc_mode_ = vmc_mode; }
   void update() override;
   void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if,
                            esp_ble_gattc_cb_param_t *param) override;
@@ -44,14 +45,21 @@ class DaikinMadoka final : public climate::Climate, public esphome::ble_client::
   void dump_config() override;
   climate::ClimateTraits traits() override {
     auto traits = climate::ClimateTraits();
-    traits.set_supported_modes({
-        climate::CLIMATE_MODE_OFF,
-        climate::CLIMATE_MODE_HEAT_COOL,
-        climate::CLIMATE_MODE_COOL,
-        climate::CLIMATE_MODE_HEAT,
-        climate::CLIMATE_MODE_FAN_ONLY,
-        climate::CLIMATE_MODE_DRY,
-    });
+    if (this->vmc_mode_) {
+      traits.set_supported_modes({
+          climate::CLIMATE_MODE_OFF,
+          climate::CLIMATE_MODE_FAN_ONLY,
+      });
+    } else {
+      traits.set_supported_modes({
+          climate::CLIMATE_MODE_OFF,
+          climate::CLIMATE_MODE_HEAT_COOL,
+          climate::CLIMATE_MODE_COOL,
+          climate::CLIMATE_MODE_HEAT,
+          climate::CLIMATE_MODE_FAN_ONLY,
+          climate::CLIMATE_MODE_DRY,
+      });
+    }
     traits.set_supported_fan_modes({
         climate::CLIMATE_FAN_LOW,
         climate::CLIMATE_FAN_MEDIUM,
@@ -85,6 +93,7 @@ class DaikinMadoka final : public climate::Climate, public esphome::ble_client::
   uint16_t wwr_handle_{0};
   uint8_t device_mode_{0};
   bool power_on_{false};
+  bool vmc_mode_{false};
   // True while the query timeout is armed to pace the next send
   bool query_cooldown_{false};
   // A poll waits for the queue to drain, so it runs after any SET command ahead of it
