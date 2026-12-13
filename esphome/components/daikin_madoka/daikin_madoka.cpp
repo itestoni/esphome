@@ -31,7 +31,10 @@ static constexpr uint8_t DEVICE_MODE_HEAT = 4;
 // Publishes the parsed state when the poll's last reply, SENSOR_INFORMATION, does not arrive
 static constexpr uint32_t PUBLISH_DELAY_MS = 800;
 
-void DaikinMadoka::dump_config() { LOG_CLIMATE(TAG, "Daikin Madoka Climate Controller", this); }
+void DaikinMadoka::dump_config() { 
+LOG_CLIMATE(TAG, "Daikin Madoka Climate Controller", this);
+ESP_LOGI(TAG, "Custom daikin_madoka VMC fork active");
+ }
 
 // Replies arrive in order, so the last one, SENSOR_INFORMATION, ends the poll and publishes at once
 static constexpr std::array<uint16_t, 5> POLL_CMDS{CMD_GET_SETTING_STATUS, CMD_GET_OPERATION_MODE, CMD_GET_SETPOINT,
@@ -76,6 +79,10 @@ void DaikinMadoka::control(const ClimateCall &call) {
         ESP_LOGW(TAG, "Unsupported mode: %d", mode);
       } else {
         const auto device_mode = static_cast<uint8_t>(it - DEVICE_MODES.begin());
+
+         ESP_LOGI(TAG, "[%s] control mode=%d device_mode=%u power_on=%d",
+         this->parent_->address_str(), static_cast<int>(mode), device_mode, this->power_on_);
+
         this->enqueue_query_(CMD_SET_OPERATION_MODE, std::array<uint8_t, 3>{0x20, 0x01, device_mode});
         this->enqueue_query_(CMD_SET_SETTING_STATUS, std::array<uint8_t, 3>{0x20, 0x01, 1});
       }
@@ -365,6 +372,9 @@ void DaikinMadoka::parse_cb_(std::span<const uint8_t> msg) {
 
   switch (message_function_id(msg)) {
     case CMD_GET_SETTING_STATUS: {
+
+ESP_LOGD(TAG, "[%s] STATUS power_on=%d", this->parent_->address_str(), this->power_on_);
+
       if (auto value = find_arg(msg, 0x20); value.size() == 1) {
         this->power_on_ = value[0] == 1;
         this->update_mode_from_status_();
@@ -372,6 +382,9 @@ void DaikinMadoka::parse_cb_(std::span<const uint8_t> msg) {
       break;
     }
     case CMD_GET_OPERATION_MODE: {
+
+ESP_LOGD(TAG, "[%s] OP_MODE device_mode=%u", this->parent_->address_str(), this->device_mode_);
+
       if (auto value = find_arg(msg, 0x20); value.size() == 1) {
         this->device_mode_ = value[0];
         this->update_mode_from_status_();
