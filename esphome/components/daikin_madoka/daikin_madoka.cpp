@@ -414,6 +414,7 @@ ESP_LOGD(TAG, "[%s] OP_MODE device_mode=%u", this->parent_->address_str(), this-
       }
       break;
     }
+/* commentato ignazio
     case CMD_GET_FAN_SPEED: {
       // Heat mode uses the heating fan speed (0x21); the other modes use the cooling one (0x20)
       auto value = find_arg(msg, this->device_mode_ == DEVICE_MODE_HEAT ? 0x21 : 0x20);
@@ -436,6 +437,41 @@ ESP_LOGD(TAG, "[%s] OP_MODE device_mode=%u", this->parent_->address_str(), this-
           this->fan_mode = climate::CLIMATE_FAN_HIGH;
           break;
         default:
+          break;
+      }
+      break;
+    }
+*/
+    case CMD_GET_FAN_SPEED: {
+      auto v20 = find_arg(msg, 0x20);
+      auto v21 = find_arg(msg, 0x21);
+      ESP_LOGD(TAG, "[%s] FAN_SPEED raw 0x20=%u (len=%u) 0x21=%u (len=%u)",
+               this->parent_->address_str(),
+               v20.empty() ? 255 : v20[0], static_cast<unsigned>(v20.size()),
+               v21.empty() ? 255 : v21[0], static_cast<unsigned>(v21.size()));
+
+      // Heat mode uses the heating fan speed (0x21); the other modes use the cooling one (0x20)
+      auto value = find_arg(msg, this->device_mode_ == DEVICE_MODE_HEAT ? 0x21 : 0x20);
+      if (value.size() != 1) {
+        break;
+      }
+      switch (value[0]) {
+        case 0:
+          this->fan_mode = climate::CLIMATE_FAN_AUTO;
+          break;
+        case 1:
+          this->fan_mode = climate::CLIMATE_FAN_LOW;
+          break;
+        case 2:
+        case 3:
+        case 4:
+          this->fan_mode = climate::CLIMATE_FAN_MEDIUM;
+          break;
+        case 5:
+          this->fan_mode = climate::CLIMATE_FAN_HIGH;
+          break;
+        default:
+          ESP_LOGW(TAG, "[%s] Unmapped fan speed byte: %u", this->parent_->address_str(), value[0]);
           break;
       }
       break;
