@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cinttypes>
+#include <cstdio>
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
@@ -59,6 +60,35 @@ static uint32_t get_command_cooldown(uint16_t cmd) {
       return 200;
     default:
       return 100;
+  }
+}
+
+// DEBUG VMC: con true logga ogni argomento di ogni risposta del madoka, non solo quelli che il
+// componente conosce. Serve a vedere quale registro cambia quando si cambia la velocita' sul muro.
+// Mettere false a indagine finita: a ogni poll scrive una decina di righe per madoka.
+static constexpr bool LOG_ALL_ARGS = true;
+
+static void log_message_args(const char *addr, std::span<const uint8_t> msg) {
+  if (!LOG_ALL_ARGS || msg.size() < MESSAGE_HEADER_SIZE)
+    return;
+  const uint16_t fid = message_function_id(msg);
+  size_t i = MESSAGE_HEADER_SIZE;
+  while (i + 2 <= msg.size()) {
+    const uint8_t id = msg[i];
+    const uint8_t raw_len = msg[i + 1];
+    const size_t len = raw_len == EMPTY_ARG_LENGTH ? 0 : raw_len;
+    i += 2;
+    if (len > msg.size() - i) {
+      ESP_LOGD(TAG, "[%s] 0x%04X arg 0x%02X: truncated record", addr, fid, id);
+      return;
+    }
+    char hex[3 * 16 + 1];
+    const size_t n = std::min<size_t>(len, 16);
+    for (size_t k = 0; k < n; k++)
+      snprintf(hex + k * 3, 4, "%02X ", msg[i + k]);
+    hex[n * 3] = '\0';
+    ESP_LOGD(TAG, "[%s] 0x%04X arg 0x%02X len=%u val=%s", addr, fid, id, static_cast<unsigned>(len), hex);
+    i += len;
   }
 }
 
@@ -383,6 +413,7 @@ void DaikinMadoka::parse_cb_(std::span<const uint8_t> msg) {
 
   ESP_LOGV(TAG, "Parsing message. ID: 0x%04X, len: %u", message_function_id(msg), msg.size());
   ESP_LOGV_HEX(TAG, msg.data(), msg.size(), 256, "%s");
+  log_message_args(this->parent_->address_str(), msg);
 
   switch (message_function_id(msg)) {
     case CMD_GET_SETTING_STATUS: {
