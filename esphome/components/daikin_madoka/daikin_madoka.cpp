@@ -353,11 +353,25 @@ bool DaikinMadoka::write_query_(const Query &query) {
   return true;
 }
 
+/*
 void DaikinMadoka::update_mode_from_status_() {
   if (!this->power_on_) {
     this->mode = CLIMATE_MODE_OFF;
   } else if (this->device_mode_ < DEVICE_MODES.size()) {
     this->mode = DEVICE_MODES[this->device_mode_];
+  }
+}
+*/
+
+void DaikinMadoka::update_mode_from_status_() {
+  if (!this->power_on_) {
+    this->mode = CLIMATE_MODE_OFF;
+  } else if (this->device_mode_ == 5) {
+    this->mode = CLIMATE_MODE_FAN_ONLY;
+  } else if (this->device_mode_ < DEVICE_MODES.size()) {
+    this->mode = DEVICE_MODES[this->device_mode_];
+  } else {
+    ESP_LOGW(TAG, "[%s] Unmapped device_mode=%u", this->parent_->address_str(), this->device_mode_);
   }
 }
 
