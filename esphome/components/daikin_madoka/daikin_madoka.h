@@ -21,7 +21,8 @@ namespace espbt = esphome::esp32_ble_tracker;
 
 // Deepest backlog is one poll (5) plus each SET command once (4): a command queued again replaces
 // its queued entry, and the readback poll is only queued once the queue has drained
-static constexpr uint8_t QUERY_QUEUE_SIZE = 9;
+// DEBUG VMC: portato a 16 per far stare i GET di sonda (poll da 5 + 4 sonde + eventuali SET)
+static constexpr uint8_t QUERY_QUEUE_SIZE = 16;
 
 // BLE service and characteristic UUIDs
 static const espbt::ESPBTUUID MADOKA_SERVICE_UUID = espbt::ESPBTUUID::from_raw("2141e110-213a-11e6-b67b-9e71128cae77");
@@ -100,6 +101,8 @@ class DaikinMadoka final : public climate::Climate, public esphome::ble_client::
   bool poll_pending_{false};
   // The last command written was a GET, so its reply may still be arriving
   bool get_in_flight_{false};
+  // DEBUG VMC: prossima funzione GET da sondare
+  uint8_t probe_index_{0};
 
   static constexpr uint32_t QUERY_TIMEOUT_ID = 0;
   static constexpr uint32_t PUBLISH_TIMEOUT_ID = 1;

@@ -42,6 +42,15 @@ static constexpr std::array<uint16_t, 5> POLL_CMDS{CMD_GET_SETTING_STATUS, CMD_G
                                                    CMD_GET_FAN_SPEED, CMD_GET_SENSOR_INFORMATION};
 static constexpr std::array<uint8_t, 2> NO_ARGS{0x00, 0x00};
 
+// DEBUG VMC: GET extra interrogati a rotazione, per scoprire in quale funzione sta la velocita'
+// ventola della VMC (per lei 0x0050 risponde con argomenti vuoti). Sono solo letture (bit 0x4000
+// non impostato). Mettere PROBE_ENABLED a false a indagine finita.
+static constexpr bool PROBE_ENABLED = true;
+static constexpr std::array<uint16_t, 19> PROBE_CMDS{0x0010, 0x0060, 0x0070, 0x0080, 0x0090, 0x00A0, 0x00B0,
+                                                     0x00C0, 0x00D0, 0x00E0, 0x00F0, 0x0100, 0x0120, 0x0130,
+                                                     0x0140, 0x0150, 0x0160, 0x0170, 0x0180};
+static constexpr size_t PROBES_PER_POLL = 4;
+
 static uint32_t get_command_cooldown(uint16_t cmd) {
   switch (cmd) {
     case CMD_GET_SETTING_STATUS:
@@ -340,6 +349,12 @@ void DaikinMadoka::send_next_query_() {
     this->assembler_.reset();
     for (auto cmd : POLL_CMDS) {
       this->enqueue_query_(cmd, NO_ARGS);
+    }
+    if (PROBE_ENABLED) {
+      for (size_t k = 0; k < PROBES_PER_POLL; k++) {
+        this->enqueue_query_(PROBE_CMDS[this->probe_index_], NO_ARGS);
+        this->probe_index_ = static_cast<uint8_t>((this->probe_index_ + 1) % PROBE_CMDS.size());
+      }
     }
   }
   const Query &query = this->query_queue_.front();
