@@ -42,14 +42,12 @@ static constexpr std::array<uint16_t, 5> POLL_CMDS{CMD_GET_SETTING_STATUS, CMD_G
                                                    CMD_GET_FAN_SPEED, CMD_GET_SENSOR_INFORMATION};
 static constexpr std::array<uint8_t, 2> NO_ARGS{0x00, 0x00};
 
-// DEBUG VMC: GET extra interrogati a rotazione, per scoprire in quale funzione sta la velocita'
-// ventola della VMC (per lei 0x0050 risponde con argomenti vuoti). Sono solo letture (bit 0x4000
-// non impostato). Mettere PROBE_ENABLED a false a indagine finita.
+// DEBUG VMC: GET extra interrogati a ogni poll. Dal log: 0x0070-0x00F0 e 0x0150-0x0180 rispondono
+// "non supportato" (arg 0xFF), quindi restano solo le funzioni che rispondono con dati.
+// Sono solo letture (bit 0x4000 non impostato). Mettere PROBE_ENABLED a false a indagine finita.
 static constexpr bool PROBE_ENABLED = true;
-static constexpr std::array<uint16_t, 19> PROBE_CMDS{0x0010, 0x0060, 0x0070, 0x0080, 0x0090, 0x00A0, 0x00B0,
-                                                     0x00C0, 0x00D0, 0x00E0, 0x00F0, 0x0100, 0x0120, 0x0130,
-                                                     0x0140, 0x0150, 0x0160, 0x0170, 0x0180};
-static constexpr size_t PROBES_PER_POLL = 4;
+static constexpr std::array<uint16_t, 6> PROBE_CMDS{0x0010, 0x0060, 0x0100, 0x0120, 0x0130, 0x0140};
+static constexpr size_t PROBES_PER_POLL = 6;
 
 static uint32_t get_command_cooldown(uint16_t cmd) {
   switch (cmd) {
@@ -75,7 +73,8 @@ static uint32_t get_command_cooldown(uint16_t cmd) {
 // DEBUG VMC: con true logga ogni argomento di ogni risposta del madoka, non solo quelli che il
 // componente conosce. Serve a vedere quale registro cambia quando si cambia la velocita' sul muro.
 // Mettere false a indagine finita: a ogni poll scrive una decina di righe per madoka.
-static constexpr bool LOG_ALL_ARGS = true;
+// Ora e' spento: per cercare il registro basta LOG_CHANGED_ARGS qui sotto.
+static constexpr bool LOG_ALL_ARGS = false;
 
 static void log_message_args(const char *addr, std::span<const uint8_t> msg) {
   if (!LOG_ALL_ARGS || msg.size() < MESSAGE_HEADER_SIZE)
@@ -97,6 +96,57 @@ static void log_message_args(const char *addr, std::span<const uint8_t> msg) {
       snprintf(hex + k * 3, 4, "%02X ", msg[i + k]);
     hex[n * 3] = '\0';
     ESP_LOGD(TAG, "[%s] 0x%04X arg 0x%02X len=%u val=%s", addr, fid, id, static_cast<unsigned>(len), hex);
+    i += len;
+  }
+}
+
+// DEBUG VMC: con true ricorda l'ultimo valore di ogni (funzione, argomento) e scrive una riga
+// "CAMBIATO" solo quando cambia. Si confrontano al massimo 8 byte per argomento.
+static constexpr bool LOG_CHANGED_ARGS = true;
+
+void DaikinMadoka::log_changed_args_(std::span<const uint8_t> msg) {
+  if (!LOG_CHANGED_ARGS || msg.size() < MESSAGE_HEADER_SIZE)
+    return;
+  const uint16_t fid = message_function_id(msg);
+  size_t i = MESSAGE_HEADER_SIZE;
+  while (i + 2 <= msg.size()) {
+    const uint8_t id = msg[i];
+    const uint8_t raw_len = msg[i + 1];
+    const size_t len = raw_len == EMPTY_ARG_LENGTH ? 0 : raw_len;
+    i += 2;
+    if (len > msg.size() - i)
+      return;
+    const uint8_t n = static_cast<uint8_t>(std::min<size_t>(len, 8));
+    ArgSeen *slot = nullptr;
+    for (uint8_t k = 0; k < this->arg_seen_count_; k++) {
+      if (this->arg_seen_[k].fid == fid && this->arg_seen_[k].id == id) {
+        slot = &this->arg_seen_[k];
+        break;
+      }
+    }
+    if (slot == nullptr) {
+      // prima volta che lo vedo: lo memorizzo senza scrivere nulla
+      if (this->arg_seen_count_ < this->arg_seen_.size()) {
+        slot = &this->arg_seen_[this->arg_seen_count_++];
+        slot->fid = fid;
+        slot->id = id;
+        slot->len = n;
+        std::copy_n(msg.begin() + i, n, slot->val.begin());
+      }
+    } else if (slot->len != n || !std::equal(msg.begin() + i, msg.begin() + i + n, slot->val.begin())) {
+      char old_hex[3 * 8 + 1];
+      char new_hex[3 * 8 + 1];
+      for (uint8_t k = 0; k < slot->len; k++)
+        snprintf(old_hex + k * 3, 4, "%02X ", slot->val[k]);
+      old_hex[slot->len * 3] = '\0';
+      for (uint8_t k = 0; k < n; k++)
+        snprintf(new_hex + k * 3, 4, "%02X ", msg[i + k]);
+      new_hex[n * 3] = '\0';
+      ESP_LOGW(TAG, "[%s] CAMBIATO 0x%04X arg 0x%02X: %s-> %s", this->parent_->address_str(), fid, id, old_hex,
+               new_hex);
+      slot->len = n;
+      std::copy_n(msg.begin() + i, n, slot->val.begin());
+    }
     i += len;
   }
 }
@@ -429,6 +479,7 @@ void DaikinMadoka::parse_cb_(std::span<const uint8_t> msg) {
   ESP_LOGV(TAG, "Parsing message. ID: 0x%04X, len: %u", message_function_id(msg), msg.size());
   ESP_LOGV_HEX(TAG, msg.data(), msg.size(), 256, "%s");
   log_message_args(this->parent_->address_str(), msg);
+  this->log_changed_args_(msg);
 
   switch (message_function_id(msg)) {
     case CMD_GET_SETTING_STATUS: {

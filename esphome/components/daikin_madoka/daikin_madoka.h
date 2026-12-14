@@ -103,6 +103,16 @@ class DaikinMadoka final : public climate::Climate, public esphome::ble_client::
   bool get_in_flight_{false};
   // DEBUG VMC: prossima funzione GET da sondare
   uint8_t probe_index_{0};
+  // DEBUG VMC: ultimo valore visto per ogni (funzione, argomento), per segnalare solo i cambiamenti
+  struct ArgSeen {
+    uint16_t fid;
+    uint8_t id;
+    uint8_t len;
+    std::array<uint8_t, 8> val;
+  };
+  std::array<ArgSeen, 128> arg_seen_{};
+  uint8_t arg_seen_count_{0};
+  void log_changed_args_(std::span<const uint8_t> msg);
 
   static constexpr uint32_t QUERY_TIMEOUT_ID = 0;
   static constexpr uint32_t PUBLISH_TIMEOUT_ID = 1;
