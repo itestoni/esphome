@@ -453,15 +453,19 @@ void DaikinMadoka::parse_cb_(std::span<const uint8_t> msg) {
   this->log_changed_args_(msg);
 
   switch (message_function_id(msg)) {
-    case CMD_GET_SETTING_STATUS: {
-      ESP_LOGD(TAG, "[%s] STATUS power_on=%d", this->parent_->address_str(), this->power_on_);
-      if (auto value = find_arg(msg, 0x20); value.size() == 1) {
-        this->power_on_ = value[0] == 1;
-        this->update_mode_from_status_();
-      }
-      break;
-    }
-    case CMD_GET_OPERATION_MODE: {
+case CMD_GET_SETTING_STATUS: {
+  auto value = find_arg(msg, 0x20);
+  ESP_LOGD(TAG, "[%s] STATUS raw 0x20=%u (len=%u)",
+           this->parent_->address_str(),
+           value.empty() ? 255 : value[0],
+           static_cast<unsigned>(value.size()));
+  ESP_LOGD(TAG, "[%s] STATUS power_on=%d", this->parent_->address_str(), this->power_on_);
+  if (value.size() == 1) {
+    this->power_on_ = value[0] == 1;
+    this->update_mode_from_status_();
+  }
+  break;
+}    case CMD_GET_OPERATION_MODE: {
       ESP_LOGD(TAG, "[%s] OP_MODE device_mode=%u", this->parent_->address_str(), this->device_mode_);
       if (auto value = find_arg(msg, 0x20); value.size() == 1) {
         this->device_mode_ = value[0];
