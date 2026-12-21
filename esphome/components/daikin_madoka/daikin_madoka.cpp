@@ -459,13 +459,17 @@ case CMD_GET_SETTING_STATUS: {
            this->parent_->address_str(),
            value.empty() ? 255 : value[0],
            static_cast<unsigned>(value.size()));
-  ESP_LOGD(TAG, "[%s] STATUS power_on=%d", this->parent_->address_str(), this->power_on_);
   if (value.size() == 1) {
     this->power_on_ = value[0] == 1;
     this->update_mode_from_status_();
   }
+  ESP_LOGD(TAG, "[%s] STATUS power_on=%d mode=%d",
+           this->parent_->address_str(),
+           this->power_on_,
+           static_cast<int>(this->mode));
   break;
-}    case CMD_GET_OPERATION_MODE: {
+}
+    case CMD_GET_OPERATION_MODE: {
       ESP_LOGD(TAG, "[%s] OP_MODE device_mode=%u", this->parent_->address_str(), this->device_mode_);
       if (auto value = find_arg(msg, 0x20); value.size() == 1) {
         this->device_mode_ = value[0];
