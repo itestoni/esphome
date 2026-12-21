@@ -10,8 +10,8 @@ namespace esphome::daikin_madoka {
 
 class VentilationModeSelect : public select::Select, public Component, public Parented<DaikinMadoka> {
  public:
+  void setup() override;
   void dump_config() override;
-  void update() override;
 
  protected:
   void control(const std::string &value) override;

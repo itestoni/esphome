@@ -3,7 +3,9 @@
 #ifdef USE_ESP32
 
 #include <array>
+#include <functional>
 #include <span>
+#include <vector>
 
 #include <esp_gattc_api.h>
 
@@ -19,12 +21,8 @@ namespace esphome::daikin_madoka {
 
 namespace espbt = esphome::esp32_ble_tracker;
 
-// Deepest backlog is one poll (6) plus each SET command once (4): a command queued again replaces
-// its queued entry, and the readback poll is only queued once the queue has drained
-// DEBUG VMC: portato a 16 per far stare i GET di sonda
 static constexpr uint8_t QUERY_QUEUE_SIZE = 16;
 
-// BLE service and characteristic UUIDs
 static const espbt::ESPBTUUID MADOKA_SERVICE_UUID = espbt::ESPBTUUID::from_raw("2141e110-213a-11e6-b67b-9e71128cae77");
 static const espbt::ESPBTUUID NOTIFY_CHARACTERISTIC_UUID =
     espbt::ESPBTUUID::from_raw("2141e111-213a-11e6-b67b-9e71128cae77");
@@ -48,6 +46,11 @@ class DaikinMadoka final : public climate::Climate, public esphome::ble_client::
   // VMC: modalità ventilazione (0=auto, 1=recupero, 2=bypass)
   void set_ventilation_mode(uint8_t mode);
   uint8_t get_ventilation_mode() const { return this->ventilation_mode_; }
+
+  using VentilationModeCallback = std::function<void(uint8_t)>;
+  void add_on_ventilation_mode_callback(VentilationModeCallback cb) {
+    this->ventilation_mode_callbacks_.push_back(cb);
+  }
 
   climate::ClimateTraits traits() override {
     auto traits = climate::ClimateTraits();
@@ -75,7 +78,6 @@ class DaikinMadoka final : public climate::Climate, public esphome::ble_client::
     traits.set_visual_min_temperature(MIN_TEMP);
     traits.set_visual_max_temperature(MAX_TEMP);
     traits.set_visual_temperature_step(1);
-    // control() only takes the low/high pair, so a single setpoint must not be offered in HEAT or COOL
     traits.add_feature_flags(climate::CLIMATE_SUPPORTS_TWO_POINT_TARGET_TEMPERATURE |
                              climate::CLIMATE_REQUIRES_TWO_POINT_TARGET_TEMPERATURE |
                              climate::CLIMATE_SUPPORTS_CURRENT_TEMPERATURE);
@@ -100,17 +102,13 @@ class DaikinMadoka final : public climate::Climate, public esphome::ble_client::
   uint8_t device_mode_{0};
   bool power_on_{false};
   bool vmc_mode_{false};
-  // True while the query timeout is armed to pace the next send
   bool query_cooldown_{false};
-  // A poll waits for the queue to drain, so it runs after any SET command ahead of it
   bool poll_pending_{false};
-  // The last command written was a GET, so its reply may still be arriving
   bool get_in_flight_{false};
-  // DEBUG VMC: prossima funzione GET da sondare
   uint8_t probe_index_{0};
-  // VMC: modalità ventilazione corrente (0=auto, 1=recupero, 2=bypass)
   uint8_t ventilation_mode_{0};
-  // DEBUG VMC: ultimo valore visto per ogni (funzione, argomento), per segnalare solo i cambiamenti
+  std::vector<VentilationModeCallback> ventilation_mode_callbacks_;
+
   struct ArgSeen {
     uint16_t fid;
     uint8_t id;
