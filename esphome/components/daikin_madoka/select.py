@@ -1,7 +1,6 @@
 import esphome.codegen as cg
 from esphome.components import select
 import esphome.config_validation as cv
-from esphome.const import CONF_ID
 
 from .climate import daikin_madoka_ns, DaikinMadoka
 
@@ -24,5 +23,4 @@ CONFIG_SCHEMA = select.select_schema(VentilationModeSelect).extend(
 async def to_code(config):
     var = await select.new_select(config, options=["auto", "recupero", "bypass"])
     await cg.register_component(var, config)
-    parent = await cg.get_variable(config[CONF_DAIKIN_MADOKA_ID])
-    cg.add(var.set_parent(parent))
+    await cg.register_parented(var, config[CONF_DAIKIN_MADOKA_ID])
