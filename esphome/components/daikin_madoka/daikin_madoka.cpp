@@ -43,7 +43,7 @@ static constexpr std::array<uint16_t, 6> POLL_CMDS{
 
 static constexpr std::array<uint8_t, 2> NO_ARGS{0x00, 0x00};
 
-static constexpr bool PROBE_ENABLED = true;
+static constexpr bool PROBE_ENABLED = false;
 static constexpr std::array<uint16_t, 6> PROBE_CMDS{0x0010, 0x0060, 0x0100, 0x0120, 0x0130, 0x0140};
 static constexpr size_t PROBES_PER_POLL = 6;
 
