@@ -38,8 +38,14 @@ ESP_LOGI(TAG, "Custom daikin_madoka VMC fork active");
  }
 
 // Replies arrive in order, so the last one, SENSOR_INFORMATION, ends the poll and publishes at once
-static constexpr std::array<uint16_t, 5> POLL_CMDS{CMD_GET_SETTING_STATUS, CMD_GET_OPERATION_MODE, CMD_GET_SETPOINT,
-                                                   CMD_GET_FAN_SPEED, CMD_GET_SENSOR_INFORMATION};
+//static constexpr std::array<uint16_t, 5> POLL_CMDS{CMD_GET_SETTING_STATUS, CMD_GET_OPERATION_MODE, CMD_GET_SETPOINT,
+//                                                   CMD_GET_FAN_SPEED, CMD_GET_SENSOR_INFORMATION};
+
+// 2026-12-21 deepseek
+static constexpr std::array<uint16_t, 6> POLL_CMDS{
+    CMD_GET_SETTING_STATUS, CMD_GET_OPERATION_MODE, CMD_GET_SETPOINT,
+    CMD_GET_FAN_SPEED, CMD_GET_VENTILATION, CMD_GET_SENSOR_INFORMATION};
+
 static constexpr std::array<uint8_t, 2> NO_ARGS{0x00, 0x00};
 
 // DEBUG VMC: GET extra interrogati a ogni poll. Dal log: 0x0070-0x00F0 e 0x0150-0x0180 rispondono
@@ -48,8 +54,14 @@ static constexpr std::array<uint8_t, 2> NO_ARGS{0x00, 0x00};
 static constexpr bool PROBE_ENABLED = true;
 // 0x0031 e' la funzione ventilazione delle VAM (arg 0x20 modo, arg 0x21 velocita'): non era nella
 // griglia delle sonde (solo multipli di 0x10), per questo non l'avevamo vista.
-static constexpr std::array<uint16_t, 7> PROBE_CMDS{0x0010, 0x0031, 0x0060, 0x0100, 0x0120, 0x0130, 0x0140};
-static constexpr size_t PROBES_PER_POLL = 7;
+
+//static constexpr std::array<uint16_t, 7> PROBE_CMDS{0x0010, 0x0031, 0x0060, 0x0100, 0x0120, 0x0130, 0x0140};
+//static constexpr size_t PROBES_PER_POLL = 7;
+
+// 2026-12-21 deepseek
+static constexpr std::array<uint16_t, 6> PROBE_CMDS{0x0010, 0x0060, 0x0100, 0x0120, 0x0130, 0x0140};
+static constexpr size_t PROBES_PER_POLL = 6;
+
 
 static uint32_t get_command_cooldown(uint16_t cmd) {
   switch (cmd) {
@@ -67,6 +79,13 @@ static uint32_t get_command_cooldown(uint16_t cmd) {
       return 400;
     case CMD_SET_FAN_SPEED:
       return 200;
+
+// 2026-12-21 deepseek
+    case CMD_GET_VENTILATION:
+      return 50;
+    case CMD_SET_VENTILATION:
+      return 200;
+
     default:
       return 100;
   }
@@ -190,6 +209,9 @@ void DaikinMadoka::control(const ClimateCall &call) {
     this->enqueue_query_(CMD_SET_SETPOINT, setpoint_args);
   }
   auto fan_mode_opt = call.get_fan_mode();
+
+// 2026-12-21 deepseek
+/**
   if (fan_mode_opt.has_value()) {
     uint8_t fan_mode = fan_mode_opt.value();
     uint8_t fan_mode_out = 255;
@@ -214,6 +236,31 @@ void DaikinMadoka::control(const ClimateCall &call) {
       // Sets the cooling (0x20) and heating (0x21) fan speeds together
       this->enqueue_query_(CMD_SET_FAN_SPEED,
                            std::array<uint8_t, 6>{0x20, 0x01, fan_mode_out, 0x21, 0x01, fan_mode_out});
+    }
+  }
+*/
+// 2026-12-21 deepseek
+  if (fan_mode_opt.has_value()) {
+    uint8_t fan_mode_out = 255;
+    switch (fan_mode_opt.value()) {
+      case climate::CLIMATE_FAN_AUTO:   fan_mode_out = 0; break;
+      case climate::CLIMATE_FAN_LOW:    fan_mode_out = 1; break;
+      case climate::CLIMATE_FAN_MEDIUM: fan_mode_out = 3; break;
+      case climate::CLIMATE_FAN_HIGH:   fan_mode_out = 5; break;
+      default:
+        ESP_LOGW(TAG, "Unsupported fan mode: %d", fan_mode_opt.value());
+        break;
+    }
+    if (fan_mode_out != 255) {
+      if (this->vmc_mode_) {
+        // VMC: solo 0x21, non toccare 0x20 (modalità)
+        this->enqueue_query_(CMD_SET_VENTILATION,
+                             std::array<uint8_t, 3>{0x21, 0x01, fan_mode_out});
+      } else {
+        // Condizionatore: comportamento originale
+        this->enqueue_query_(CMD_SET_FAN_SPEED,
+                             std::array<uint8_t, 6>{0x20, 0x01, fan_mode_out, 0x21, 0x01, fan_mode_out});
+      }
     }
   }
   this->update();
@@ -575,6 +622,34 @@ ESP_LOGD(TAG, "[%s] OP_MODE device_mode=%u", this->parent_->address_str(), this-
       }
       break;
     }
+
+// 2026-12-21 deepseek
+    case CMD_GET_VENTILATION: {
+      auto v20 = find_arg(msg, 0x20);  // modalità ventilazione
+      auto v21 = find_arg(msg, 0x21);  // velocità ventola
+      ESP_LOGD(TAG, "[%s] VENT 0x20=%u (len=%u) 0x21=%u (len=%u)",
+               this->parent_->address_str(),
+               v20.empty() ? 255 : v20[0], static_cast<unsigned>(v20.size()),
+               v21.empty() ? 255 : v21[0], static_cast<unsigned>(v21.size()));
+      if (v20.size() == 1) {
+        this->ventilation_mode_ = v20[0];
+      }
+      if (v21.size() == 1) {
+        switch (v21[0]) {
+          case 0: this->fan_mode = climate::CLIMATE_FAN_AUTO;   break;
+          case 1: this->fan_mode = climate::CLIMATE_FAN_LOW;    break;
+          case 3: this->fan_mode = climate::CLIMATE_FAN_MEDIUM; break;
+          case 5: this->fan_mode = climate::CLIMATE_FAN_HIGH;   break;
+          default:
+            ESP_LOGW(TAG, "[%s] Unmapped VMC fan speed: %u",
+                     this->parent_->address_str(), v21[0]);
+            break;
+        }
+      }
+      break;
+    }
+
+
     case CMD_GET_SENSOR_INFORMATION: {
       if (auto value = find_arg(msg, 0x40); value.size() == 1) {
         this->current_temperature = static_cast<float>(value[0]);
@@ -587,6 +662,22 @@ ESP_LOGD(TAG, "[%s] OP_MODE device_mode=%u", this->parent_->address_str(), this-
       return;
   }
   this->set_timeout(PUBLISH_TIMEOUT_ID, PUBLISH_DELAY_MS, [this]() { this->publish_state(); });
+}
+
+// 2026-12-21 deepseek
+void DaikinMadoka::set_ventilation_mode(uint8_t mode) {
+  if (mode > 2) {
+    ESP_LOGW(TAG, "[%s] Invalid ventilation mode: %u", this->parent_->address_str(), mode);
+    return;
+  }
+  if (this->node_state != espbt::ClientState::ESTABLISHED) {
+    ESP_LOGW(TAG, "[%s] Not connected, cannot set ventilation mode", this->parent_->address_str());
+    return;
+  }
+  ESP_LOGI(TAG, "[%s] Setting ventilation mode to %u", this->parent_->address_str(), mode);
+  // Solo 0x20: non toccare 0x21 (velocità)
+  this->enqueue_query_(CMD_SET_VENTILATION, std::array<uint8_t, 3>{0x20, 0x01, mode});
+  this->update();
 }
 
 }  // namespace esphome::daikin_madoka

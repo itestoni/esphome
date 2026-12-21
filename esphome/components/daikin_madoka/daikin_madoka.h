@@ -31,6 +31,10 @@ static const espbt::ESPBTUUID NOTIFY_CHARACTERISTIC_UUID =
 static const espbt::ESPBTUUID WWR_CHARACTERISTIC_UUID =
     espbt::ESPBTUUID::from_raw("2141e112-213a-11e6-b67b-9e71128cae77");
 
+// 2026-12-21 deepseek
+static constexpr uint16_t CMD_GET_VENTILATION = 0x0031;
+static constexpr uint16_t CMD_SET_VENTILATION = 0x4031;
+
 struct Query {
   uint16_t cmd;
   QueryArgs args;
@@ -38,6 +42,11 @@ struct Query {
 
 class DaikinMadoka final : public climate::Climate, public esphome::ble_client::BLEClientNode, public PollingComponent {
  public:
+
+// 2026-12-21 deepseek
+  void set_ventilation_mode(uint8_t mode);   // 0=auto, 1=recupero, 2=bypass
+  uint8_t get_ventilation_mode() const { return this->ventilation_mode_; }
+
   void set_vmc_mode(bool vmc_mode) { this->vmc_mode_ = vmc_mode; }
   void update() override;
   void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if,
@@ -78,6 +87,9 @@ class DaikinMadoka final : public climate::Climate, public esphome::ble_client::
   }
 
  protected:
+// 2026-12-21 deepseek
+  uint8_t ventilation_mode_{0};
+
   void control(const climate::ClimateCall &call) override;
 
   void enqueue_query_(uint16_t cmd, std::span<const uint8_t> args);
