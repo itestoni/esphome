@@ -46,8 +46,10 @@ static constexpr std::array<uint8_t, 2> NO_ARGS{0x00, 0x00};
 // "non supportato" (arg 0xFF), quindi restano solo le funzioni che rispondono con dati.
 // Sono solo letture (bit 0x4000 non impostato). Mettere PROBE_ENABLED a false a indagine finita.
 static constexpr bool PROBE_ENABLED = true;
-static constexpr std::array<uint16_t, 6> PROBE_CMDS{0x0010, 0x0060, 0x0100, 0x0120, 0x0130, 0x0140};
-static constexpr size_t PROBES_PER_POLL = 6;
+// 0x0031 e' la funzione ventilazione delle VAM (arg 0x20 modo, arg 0x21 velocita'): non era nella
+// griglia delle sonde (solo multipli di 0x10), per questo non l'avevamo vista.
+static constexpr std::array<uint16_t, 7> PROBE_CMDS{0x0010, 0x0031, 0x0060, 0x0100, 0x0120, 0x0130, 0x0140};
+static constexpr size_t PROBES_PER_POLL = 7;
 
 static uint32_t get_command_cooldown(uint16_t cmd) {
   switch (cmd) {
