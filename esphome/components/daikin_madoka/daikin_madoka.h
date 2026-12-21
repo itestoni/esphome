@@ -59,6 +59,11 @@ class DaikinMadoka final : public climate::Climate, public esphome::ble_client::
           climate::CLIMATE_MODE_OFF,
           climate::CLIMATE_MODE_FAN_ONLY,
       });
+      // VAM supporta solo due velocità: Low e High
+      traits.set_supported_fan_modes({
+          climate::CLIMATE_FAN_LOW,
+          climate::CLIMATE_FAN_HIGH,
+      });
     } else {
       traits.set_supported_modes({
           climate::CLIMATE_MODE_OFF,
@@ -68,13 +73,13 @@ class DaikinMadoka final : public climate::Climate, public esphome::ble_client::
           climate::CLIMATE_MODE_FAN_ONLY,
           climate::CLIMATE_MODE_DRY,
       });
+      traits.set_supported_fan_modes({
+          climate::CLIMATE_FAN_LOW,
+          climate::CLIMATE_FAN_MEDIUM,
+          climate::CLIMATE_FAN_HIGH,
+          climate::CLIMATE_FAN_AUTO,
+      });
     }
-    traits.set_supported_fan_modes({
-        climate::CLIMATE_FAN_LOW,
-        climate::CLIMATE_FAN_MEDIUM,
-        climate::CLIMATE_FAN_HIGH,
-        climate::CLIMATE_FAN_AUTO,
-    });
     traits.set_visual_min_temperature(MIN_TEMP);
     traits.set_visual_max_temperature(MAX_TEMP);
     traits.set_visual_temperature_step(1);
@@ -105,19 +110,8 @@ class DaikinMadoka final : public climate::Climate, public esphome::ble_client::
   bool query_cooldown_{false};
   bool poll_pending_{false};
   bool get_in_flight_{false};
-  uint8_t probe_index_{0};
   uint8_t ventilation_mode_{0};
   std::vector<VentilationModeCallback> ventilation_mode_callbacks_;
-
-  struct ArgSeen {
-    uint16_t fid;
-    uint8_t id;
-    uint8_t len;
-    std::array<uint8_t, 8> val;
-  };
-  std::array<ArgSeen, 128> arg_seen_{};
-  uint8_t arg_seen_count_{0};
-  void log_changed_args_(std::span<const uint8_t> msg);
 
   static constexpr uint32_t QUERY_TIMEOUT_ID = 0;
   static constexpr uint32_t PUBLISH_TIMEOUT_ID = 1;

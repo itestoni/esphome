@@ -43,10 +43,6 @@ static constexpr std::array<uint16_t, 6> POLL_CMDS{
 
 static constexpr std::array<uint8_t, 2> NO_ARGS{0x00, 0x00};
 
-static constexpr bool PROBE_ENABLED = false;
-static constexpr std::array<uint16_t, 6> PROBE_CMDS{0x0010, 0x0060, 0x0100, 0x0120, 0x0130, 0x0140};
-static constexpr size_t PROBES_PER_POLL = 6;
-
 static uint32_t get_command_cooldown(uint16_t cmd) {
   switch (cmd) {
     case CMD_GET_SETTING_STATUS:
@@ -71,80 +67,6 @@ static uint32_t get_command_cooldown(uint16_t cmd) {
   }
 }
 
-static constexpr bool LOG_ALL_ARGS = false;
-
-static void log_message_args(const char *addr, std::span<const uint8_t> msg) {
-  if (!LOG_ALL_ARGS || msg.size() < MESSAGE_HEADER_SIZE)
-    return;
-  const uint16_t fid = message_function_id(msg);
-  size_t i = MESSAGE_HEADER_SIZE;
-  while (i + 2 <= msg.size()) {
-    const uint8_t id = msg[i];
-    const uint8_t raw_len = msg[i + 1];
-    const size_t len = raw_len == EMPTY_ARG_LENGTH ? 0 : raw_len;
-    i += 2;
-    if (len > msg.size() - i) {
-      ESP_LOGD(TAG, "[%s] 0x%04X arg 0x%02X: truncated record", addr, fid, id);
-      return;
-    }
-    char hex[3 * 16 + 1];
-    const size_t n = std::min<size_t>(len, 16);
-    for (size_t k = 0; k < n; k++)
-      snprintf(hex + k * 3, 4, "%02X ", msg[i + k]);
-    hex[n * 3] = '\0';
-    ESP_LOGD(TAG, "[%s] 0x%04X arg 0x%02X len=%u val=%s", addr, fid, id, static_cast<unsigned>(len), hex);
-    i += len;
-  }
-}
-
-static constexpr bool LOG_CHANGED_ARGS = true;
-
-void DaikinMadoka::log_changed_args_(std::span<const uint8_t> msg) {
-  if (!LOG_CHANGED_ARGS || msg.size() < MESSAGE_HEADER_SIZE)
-    return;
-  const uint16_t fid = message_function_id(msg);
-  size_t i = MESSAGE_HEADER_SIZE;
-  while (i + 2 <= msg.size()) {
-    const uint8_t id = msg[i];
-    const uint8_t raw_len = msg[i + 1];
-    const size_t len = raw_len == EMPTY_ARG_LENGTH ? 0 : raw_len;
-    i += 2;
-    if (len > msg.size() - i)
-      return;
-    const uint8_t n = static_cast<uint8_t>(std::min<size_t>(len, 8));
-    ArgSeen *slot = nullptr;
-    for (uint8_t k = 0; k < this->arg_seen_count_; k++) {
-      if (this->arg_seen_[k].fid == fid && this->arg_seen_[k].id == id) {
-        slot = &this->arg_seen_[k];
-        break;
-      }
-    }
-    if (slot == nullptr) {
-      if (this->arg_seen_count_ < this->arg_seen_.size()) {
-        slot = &this->arg_seen_[this->arg_seen_count_++];
-        slot->fid = fid;
-        slot->id = id;
-        slot->len = n;
-        std::copy_n(msg.begin() + i, n, slot->val.begin());
-      }
-    } else if (slot->len != n || !std::equal(msg.begin() + i, msg.begin() + i + n, slot->val.begin())) {
-      char old_hex[3 * 8 + 1];
-      char new_hex[3 * 8 + 1];
-      for (uint8_t k = 0; k < slot->len; k++)
-        snprintf(old_hex + k * 3, 4, "%02X ", slot->val[k]);
-      old_hex[slot->len * 3] = '\0';
-      for (uint8_t k = 0; k < n; k++)
-        snprintf(new_hex + k * 3, 4, "%02X ", msg[i + k]);
-      new_hex[n * 3] = '\0';
-      ESP_LOGW(TAG, "[%s] CAMBIATO 0x%04X arg 0x%02X: %s-> %s", this->parent_->address_str(), fid, id, old_hex,
-               new_hex);
-      slot->len = n;
-      std::copy_n(msg.begin() + i, n, slot->val.begin());
-    }
-    i += len;
-  }
-}
-
 void DaikinMadoka::control(const ClimateCall &call) {
   if (this->node_state != espbt::ClientState::ESTABLISHED) {
     this->publish_state();
@@ -162,10 +84,6 @@ void DaikinMadoka::control(const ClimateCall &call) {
         ESP_LOGW(TAG, "Unsupported mode: %d", mode);
       } else {
         const auto device_mode = static_cast<uint8_t>(it - DEVICE_MODES.begin());
-
-        ESP_LOGI(TAG, "[%s] control mode=%d device_mode=%u power_on=%d",
-                 this->parent_->address_str(), static_cast<int>(mode), device_mode, this->power_on_);
-
         this->enqueue_query_(CMD_SET_OPERATION_MODE, std::array<uint8_t, 3>{0x20, 0x01, device_mode});
         this->enqueue_query_(CMD_SET_SETTING_STATUS, std::array<uint8_t, 3>{0x20, 0x01, 1});
       }
@@ -311,11 +229,8 @@ void DaikinMadoka::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t
 }
 
 void DaikinMadoka::update() {
-  ESP_LOGV(TAG, "Got update request...");
-  if (this->node_state != espbt::ClientState::ESTABLISHED) {
-    ESP_LOGV(TAG, "...but device is disconnected");
+  if (this->node_state != espbt::ClientState::ESTABLISHED)
     return;
-  }
   this->poll_pending_ = true;
   if (!this->query_cooldown_)
     this->send_next_query_();
@@ -384,12 +299,6 @@ void DaikinMadoka::send_next_query_() {
     for (auto cmd : POLL_CMDS) {
       this->enqueue_query_(cmd, NO_ARGS);
     }
-    if (PROBE_ENABLED) {
-      for (size_t k = 0; k < PROBES_PER_POLL; k++) {
-        this->enqueue_query_(PROBE_CMDS[this->probe_index_], NO_ARGS);
-        this->probe_index_ = static_cast<uint8_t>((this->probe_index_ + 1) % PROBE_CMDS.size());
-      }
-    }
   }
   const Query &query = this->query_queue_.front();
   const uint16_t cmd = query.cmd;
@@ -415,9 +324,6 @@ bool DaikinMadoka::write_query_(const Query &query) {
   frame[3] = cmd[0];
   frame[4] = cmd[1];
   std::copy(query.args.begin(), query.args.end(), frame.begin() + 1 + MESSAGE_HEADER_SIZE);
-
-  ESP_LOGV(TAG, "Writing query. ID: 0x%04X, len: %u", query.cmd, msg_len + 1);
-  ESP_LOGV_HEX(TAG, frame.data(), msg_len + 1, MAX_CHUNK_SIZE, "%s");
 
   esp_err_t err =
       esp_ble_gattc_write_char(this->parent_->get_gattc_if(), this->parent_->get_conn_id(), this->wwr_handle_,
@@ -447,30 +353,15 @@ void DaikinMadoka::parse_cb_(std::span<const uint8_t> msg) {
     return;
   }
 
-  ESP_LOGV(TAG, "Parsing message. ID: 0x%04X, len: %u", message_function_id(msg), msg.size());
-  ESP_LOGV_HEX(TAG, msg.data(), msg.size(), 256, "%s");
-  log_message_args(this->parent_->address_str(), msg);
-  this->log_changed_args_(msg);
-
   switch (message_function_id(msg)) {
-case CMD_GET_SETTING_STATUS: {
-  auto value = find_arg(msg, 0x20);
-  ESP_LOGD(TAG, "[%s] STATUS raw 0x20=%u (len=%u)",
-           this->parent_->address_str(),
-           value.empty() ? 255 : value[0],
-           static_cast<unsigned>(value.size()));
-  if (value.size() == 1) {
-    this->power_on_ = value[0] == 1;
-    this->update_mode_from_status_();
-  }
-  ESP_LOGD(TAG, "[%s] STATUS power_on=%d mode=%d",
-           this->parent_->address_str(),
-           this->power_on_,
-           static_cast<int>(this->mode));
-  break;
-}
+    case CMD_GET_SETTING_STATUS: {
+      if (auto value = find_arg(msg, 0x20); value.size() == 1) {
+        this->power_on_ = value[0] == 1;
+        this->update_mode_from_status_();
+      }
+      break;
+    }
     case CMD_GET_OPERATION_MODE: {
-      ESP_LOGD(TAG, "[%s] OP_MODE device_mode=%u", this->parent_->address_str(), this->device_mode_);
       if (auto value = find_arg(msg, 0x20); value.size() == 1) {
         this->device_mode_ = value[0];
         this->update_mode_from_status_();
@@ -487,13 +378,6 @@ case CMD_GET_SETTING_STATUS: {
       break;
     }
     case CMD_GET_FAN_SPEED: {
-      auto v20 = find_arg(msg, 0x20);
-      auto v21 = find_arg(msg, 0x21);
-      ESP_LOGD(TAG, "[%s] FAN_SPEED raw 0x20=%u (len=%u) 0x21=%u (len=%u)",
-               this->parent_->address_str(),
-               v20.empty() ? 255 : v20[0], static_cast<unsigned>(v20.size()),
-               v21.empty() ? 255 : v21[0], static_cast<unsigned>(v21.size()));
-
       auto value = find_arg(msg, this->device_mode_ == DEVICE_MODE_HEAT ? 0x21 : 0x20);
       if (value.size() != 1) {
         break;
@@ -514,10 +398,6 @@ case CMD_GET_SETTING_STATUS: {
     case CMD_GET_VENTILATION: {
       auto v20 = find_arg(msg, 0x20);
       auto v21 = find_arg(msg, 0x21);
-      ESP_LOGD(TAG, "[%s] VENT 0x20=%u (len=%u) 0x21=%u (len=%u)",
-               this->parent_->address_str(),
-               v20.empty() ? 255 : v20[0], static_cast<unsigned>(v20.size()),
-               v21.empty() ? 255 : v21[0], static_cast<unsigned>(v21.size()));
 
       if (v20.size() == 1) {
         this->ventilation_mode_ = v20[0];
