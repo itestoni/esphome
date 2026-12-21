@@ -19,9 +19,9 @@ namespace esphome::daikin_madoka {
 
 namespace espbt = esphome::esp32_ble_tracker;
 
-// Deepest backlog is one poll (5) plus each SET command once (4): a command queued again replaces
+// Deepest backlog is one poll (6) plus each SET command once (4): a command queued again replaces
 // its queued entry, and the readback poll is only queued once the queue has drained
-// DEBUG VMC: portato a 16 per far stare i GET di sonda (poll da 5 + 4 sonde + eventuali SET)
+// DEBUG VMC: portato a 16 per far stare i GET di sonda
 static constexpr uint8_t QUERY_QUEUE_SIZE = 16;
 
 // BLE service and characteristic UUIDs
@@ -31,10 +31,6 @@ static const espbt::ESPBTUUID NOTIFY_CHARACTERISTIC_UUID =
 static const espbt::ESPBTUUID WWR_CHARACTERISTIC_UUID =
     espbt::ESPBTUUID::from_raw("2141e112-213a-11e6-b67b-9e71128cae77");
 
-// 2026-12-21 deepseek
-static constexpr uint16_t CMD_GET_VENTILATION = 0x0031;
-static constexpr uint16_t CMD_SET_VENTILATION = 0x4031;
-
 struct Query {
   uint16_t cmd;
   QueryArgs args;
@@ -42,17 +38,17 @@ struct Query {
 
 class DaikinMadoka final : public climate::Climate, public esphome::ble_client::BLEClientNode, public PollingComponent {
  public:
-
-// 2026-12-21 deepseek
-  void set_ventilation_mode(uint8_t mode);   // 0=auto, 1=recupero, 2=bypass
-  uint8_t get_ventilation_mode() const { return this->ventilation_mode_; }
-
   void set_vmc_mode(bool vmc_mode) { this->vmc_mode_ = vmc_mode; }
   void update() override;
   void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if,
                            esp_ble_gattc_cb_param_t *param) override;
   void gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param) override;
   void dump_config() override;
+
+  // VMC: modalità ventilazione (0=auto, 1=recupero, 2=bypass)
+  void set_ventilation_mode(uint8_t mode);
+  uint8_t get_ventilation_mode() const { return this->ventilation_mode_; }
+
   climate::ClimateTraits traits() override {
     auto traits = climate::ClimateTraits();
     if (this->vmc_mode_) {
@@ -87,9 +83,6 @@ class DaikinMadoka final : public climate::Climate, public esphome::ble_client::
   }
 
  protected:
-// 2026-12-21 deepseek
-  uint8_t ventilation_mode_{0};
-
   void control(const climate::ClimateCall &call) override;
 
   void enqueue_query_(uint16_t cmd, std::span<const uint8_t> args);
@@ -115,6 +108,8 @@ class DaikinMadoka final : public climate::Climate, public esphome::ble_client::
   bool get_in_flight_{false};
   // DEBUG VMC: prossima funzione GET da sondare
   uint8_t probe_index_{0};
+  // VMC: modalità ventilazione corrente (0=auto, 1=recupero, 2=bypass)
+  uint8_t ventilation_mode_{0};
   // DEBUG VMC: ultimo valore visto per ogni (funzione, argomento), per segnalare solo i cambiamenti
   struct ArgSeen {
     uint16_t fid;

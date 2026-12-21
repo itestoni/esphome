@@ -22,12 +22,10 @@ static constexpr uint16_t CMD_GET_SETPOINT = 0x0040;
 static constexpr uint16_t CMD_SET_SETPOINT = 0x4040;
 static constexpr uint16_t CMD_GET_FAN_SPEED = 0x0050;
 static constexpr uint16_t CMD_SET_FAN_SPEED = 0x4050;
-static constexpr uint16_t CMD_GET_SENSOR_INFORMATION = 0x0110;
-static constexpr uint16_t CMD_SET_FLAG = 0x4000;
-
-// 2026-12-21 deepseek
 static constexpr uint16_t CMD_GET_VENTILATION = 0x0031;
 static constexpr uint16_t CMD_SET_VENTILATION = 0x4031;
+static constexpr uint16_t CMD_GET_SENSOR_INFORMATION = 0x0110;
+static constexpr uint16_t CMD_SET_FLAG = 0x4000;
 
 // Indexed by the device's operation mode byte
 static constexpr std::array<ClimateMode, 5> DEVICE_MODES{CLIMATE_MODE_FAN_ONLY, CLIMATE_MODE_DRY,
@@ -36,36 +34,22 @@ static constexpr uint8_t DEVICE_MODE_HEAT = 4;
 // Publishes the parsed state when the poll's last reply, SENSOR_INFORMATION, does not arrive
 static constexpr uint32_t PUBLISH_DELAY_MS = 800;
 
-void DaikinMadoka::dump_config() { 
-LOG_CLIMATE(TAG, "Daikin Madoka Climate Controller", this);
-ESP_LOGI(TAG, "Custom daikin_madoka VMC fork active");
- }
+void DaikinMadoka::dump_config() {
+  LOG_CLIMATE(TAG, "Daikin Madoka Climate Controller", this);
+  ESP_LOGI(TAG, "Custom daikin_madoka VMC fork active");
+}
 
 // Replies arrive in order, so the last one, SENSOR_INFORMATION, ends the poll and publishes at once
-//static constexpr std::array<uint16_t, 5> POLL_CMDS{CMD_GET_SETTING_STATUS, CMD_GET_OPERATION_MODE, CMD_GET_SETPOINT,
-//                                                   CMD_GET_FAN_SPEED, CMD_GET_SENSOR_INFORMATION};
-
-// 2026-12-21 deepseek
 static constexpr std::array<uint16_t, 6> POLL_CMDS{
     CMD_GET_SETTING_STATUS, CMD_GET_OPERATION_MODE, CMD_GET_SETPOINT,
     CMD_GET_FAN_SPEED, CMD_GET_VENTILATION, CMD_GET_SENSOR_INFORMATION};
 
 static constexpr std::array<uint8_t, 2> NO_ARGS{0x00, 0x00};
 
-// DEBUG VMC: GET extra interrogati a ogni poll. Dal log: 0x0070-0x00F0 e 0x0150-0x0180 rispondono
-// "non supportato" (arg 0xFF), quindi restano solo le funzioni che rispondono con dati.
-// Sono solo letture (bit 0x4000 non impostato). Mettere PROBE_ENABLED a false a indagine finita.
+// DEBUG VMC: GET extra interrogati a ogni poll.
 static constexpr bool PROBE_ENABLED = true;
-// 0x0031 e' la funzione ventilazione delle VAM (arg 0x20 modo, arg 0x21 velocita'): non era nella
-// griglia delle sonde (solo multipli di 0x10), per questo non l'avevamo vista.
-
-//static constexpr std::array<uint16_t, 7> PROBE_CMDS{0x0010, 0x0031, 0x0060, 0x0100, 0x0120, 0x0130, 0x0140};
-//static constexpr size_t PROBES_PER_POLL = 7;
-
-// 2026-12-21 deepseek
 static constexpr std::array<uint16_t, 6> PROBE_CMDS{0x0010, 0x0060, 0x0100, 0x0120, 0x0130, 0x0140};
 static constexpr size_t PROBES_PER_POLL = 6;
-
 
 static uint32_t get_command_cooldown(uint16_t cmd) {
   switch (cmd) {
@@ -73,6 +57,7 @@ static uint32_t get_command_cooldown(uint16_t cmd) {
     case CMD_GET_OPERATION_MODE:
     case CMD_GET_SETPOINT:
     case CMD_GET_FAN_SPEED:
+    case CMD_GET_VENTILATION:
     case CMD_GET_SENSOR_INFORMATION:
       return 50;
     case CMD_SET_SETTING_STATUS:
@@ -83,22 +68,14 @@ static uint32_t get_command_cooldown(uint16_t cmd) {
       return 400;
     case CMD_SET_FAN_SPEED:
       return 200;
-
-// 2026-12-21 deepseek
-    case CMD_GET_VENTILATION:
-      return 50;
     case CMD_SET_VENTILATION:
       return 200;
-
     default:
       return 100;
   }
 }
 
-// DEBUG VMC: con true logga ogni argomento di ogni risposta del madoka, non solo quelli che il
-// componente conosce. Serve a vedere quale registro cambia quando si cambia la velocita' sul muro.
-// Mettere false a indagine finita: a ogni poll scrive una decina di righe per madoka.
-// Ora e' spento: per cercare il registro basta LOG_CHANGED_ARGS qui sotto.
+// DEBUG VMC: con true logga ogni argomento di ogni risposta del madoka
 static constexpr bool LOG_ALL_ARGS = false;
 
 static void log_message_args(const char *addr, std::span<const uint8_t> msg) {
@@ -125,8 +102,7 @@ static void log_message_args(const char *addr, std::span<const uint8_t> msg) {
   }
 }
 
-// DEBUG VMC: con true ricorda l'ultimo valore di ogni (funzione, argomento) e scrive una riga
-// "CAMBIATO" solo quando cambia. Si confrontano al massimo 8 byte per argomento.
+// DEBUG VMC: con true ricorda l'ultimo valore di ogni (funzione, argomento)
 static constexpr bool LOG_CHANGED_ARGS = true;
 
 void DaikinMadoka::log_changed_args_(std::span<const uint8_t> msg) {
@@ -150,7 +126,6 @@ void DaikinMadoka::log_changed_args_(std::span<const uint8_t> msg) {
       }
     }
     if (slot == nullptr) {
-      // prima volta che lo vedo: lo memorizzo senza scrivere nulla
       if (this->arg_seen_count_ < this->arg_seen_.size()) {
         slot = &this->arg_seen_[this->arg_seen_count_++];
         slot->fid = fid;
@@ -178,7 +153,7 @@ void DaikinMadoka::log_changed_args_(std::span<const uint8_t> msg) {
 
 void DaikinMadoka::control(const ClimateCall &call) {
   if (this->node_state != espbt::ClientState::ESTABLISHED) {
-    this->publish_state();  // Update state to reflect that the device is disconnected
+    this->publish_state();
     return;
   }
 
@@ -194,8 +169,8 @@ void DaikinMadoka::control(const ClimateCall &call) {
       } else {
         const auto device_mode = static_cast<uint8_t>(it - DEVICE_MODES.begin());
 
-         ESP_LOGI(TAG, "[%s] control mode=%d device_mode=%u power_on=%d",
-         this->parent_->address_str(), static_cast<int>(mode), device_mode, this->power_on_);
+        ESP_LOGI(TAG, "[%s] control mode=%d device_mode=%u power_on=%d",
+                 this->parent_->address_str(), static_cast<int>(mode), device_mode, this->power_on_);
 
         this->enqueue_query_(CMD_SET_OPERATION_MODE, std::array<uint8_t, 3>{0x20, 0x01, device_mode});
         this->enqueue_query_(CMD_SET_SETTING_STATUS, std::array<uint8_t, 3>{0x20, 0x01, 1});
@@ -212,38 +187,8 @@ void DaikinMadoka::control(const ClimateCall &call) {
   if (!setpoint_args.empty()) {
     this->enqueue_query_(CMD_SET_SETPOINT, setpoint_args);
   }
-  auto fan_mode_opt = call.get_fan_mode();
 
-// 2026-12-21 deepseek
-/**
-  if (fan_mode_opt.has_value()) {
-    uint8_t fan_mode = fan_mode_opt.value();
-    uint8_t fan_mode_out = 255;
-    switch (fan_mode) {
-      case climate::CLIMATE_FAN_AUTO:
-        fan_mode_out = 0;
-        break;
-      case climate::CLIMATE_FAN_LOW:
-        fan_mode_out = 1;
-        break;
-      case climate::CLIMATE_FAN_MEDIUM:
-        fan_mode_out = 3;
-        break;
-      case climate::CLIMATE_FAN_HIGH:
-        fan_mode_out = 5;
-        break;
-      default:
-        ESP_LOGW(TAG, "Unsupported fan mode: %d", fan_mode);
-        break;
-    }
-    if (fan_mode_out != 255) {
-      // Sets the cooling (0x20) and heating (0x21) fan speeds together
-      this->enqueue_query_(CMD_SET_FAN_SPEED,
-                           std::array<uint8_t, 6>{0x20, 0x01, fan_mode_out, 0x21, 0x01, fan_mode_out});
-    }
-  }
-*/
-// 2026-12-21 deepseek
+  auto fan_mode_opt = call.get_fan_mode();
   if (fan_mode_opt.has_value()) {
     uint8_t fan_mode_out = 255;
     switch (fan_mode_opt.value()) {
@@ -336,7 +281,6 @@ void DaikinMadoka::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t
       break;
     }
     case ESP_GATTC_WRITE_DESCR_EVT:
-      // The only descriptor written is the notification one, so polls get no replies without it
       if (param->write.status != ESP_GATT_OK) {
         ESP_LOGE(TAG, "Failed writing the notification descriptor, status = 0x%x", param->write.status);
         this->fail_connection_(LOG_STR("Notification descriptor write failed"));
@@ -414,10 +358,7 @@ void DaikinMadoka::enqueue_query_(uint16_t cmd, std::span<const uint8_t> args) {
       mode_behind = &queued;
     }
   }
-  // A command queued again keeps its one entry with the newest values, so the backlog stays bounded
   if (same != nullptr) {
-    // Power-on has to follow the mode queued with it, so a mode queued behind an older status
-    // entry takes that entry's place
     if (mode_behind != nullptr) {
       std::swap(*same, *mode_behind);
       same = mode_behind;
@@ -434,7 +375,6 @@ void DaikinMadoka::enqueue_query_(uint16_t cmd, std::span<const uint8_t> args) {
 }
 
 void DaikinMadoka::send_next_query_() {
-  // BLE being disabled resets the client without a disconnect event, so the queue stops here
   if (this->node_state != espbt::ClientState::ESTABLISHED) {
     this->query_queue_.clear();
     this->query_cooldown_ = false;
@@ -448,7 +388,6 @@ void DaikinMadoka::send_next_query_() {
       return;
     }
     this->poll_pending_ = false;
-    // Chunks left from a partly lost reply must not combine with this batch's replies
     this->assembler_.reset();
     for (auto cmd : POLL_CMDS) {
       this->enqueue_query_(cmd, NO_ARGS);
@@ -463,10 +402,8 @@ void DaikinMadoka::send_next_query_() {
   const Query &query = this->query_queue_.front();
   const uint16_t cmd = query.cmd;
   const bool is_set = (cmd & CMD_SET_FLAG) != 0;
-  // A GET's reply may still be arriving when the next command goes out, so a SET resets only when none is
   if (is_set && !this->get_in_flight_)
     this->assembler_.reset();
-  // On a failed write the query stays queued for the next pass
   if (this->write_query_(query)) {
     this->query_queue_.pop();
     this->get_in_flight_ = !is_set;
@@ -477,7 +414,6 @@ void DaikinMadoka::send_next_query_() {
 
 bool DaikinMadoka::write_query_(const Query &query) {
   static_assert(MAX_QUERY_ARGS + MESSAGE_HEADER_SIZE <= MAX_CHUNK_SIZE - 1, "A query must fit in one chunk");
-  // Chunk id 0, then the message: length, reserved byte, command, args
   std::array<uint8_t, MAX_CHUNK_SIZE> frame;
   const uint8_t msg_len = MESSAGE_HEADER_SIZE + query.args.size();
   const auto cmd = decode_value<uint16_t>(query.cmd);
@@ -500,16 +436,6 @@ bool DaikinMadoka::write_query_(const Query &query) {
   }
   return true;
 }
-
-/*
-void DaikinMadoka::update_mode_from_status_() {
-  if (!this->power_on_) {
-    this->mode = CLIMATE_MODE_OFF;
-  } else if (this->device_mode_ < DEVICE_MODES.size()) {
-    this->mode = DEVICE_MODES[this->device_mode_];
-  }
-}
-*/
 
 void DaikinMadoka::update_mode_from_status_() {
   if (!this->power_on_) {
@@ -536,9 +462,7 @@ void DaikinMadoka::parse_cb_(std::span<const uint8_t> msg) {
 
   switch (message_function_id(msg)) {
     case CMD_GET_SETTING_STATUS: {
-
-ESP_LOGD(TAG, "[%s] STATUS power_on=%d", this->parent_->address_str(), this->power_on_);
-
+      ESP_LOGD(TAG, "[%s] STATUS power_on=%d", this->parent_->address_str(), this->power_on_);
       if (auto value = find_arg(msg, 0x20); value.size() == 1) {
         this->power_on_ = value[0] == 1;
         this->update_mode_from_status_();
@@ -546,9 +470,7 @@ ESP_LOGD(TAG, "[%s] STATUS power_on=%d", this->parent_->address_str(), this->pow
       break;
     }
     case CMD_GET_OPERATION_MODE: {
-
-ESP_LOGD(TAG, "[%s] OP_MODE device_mode=%u", this->parent_->address_str(), this->device_mode_);
-
+      ESP_LOGD(TAG, "[%s] OP_MODE device_mode=%u", this->parent_->address_str(), this->device_mode_);
       if (auto value = find_arg(msg, 0x20); value.size() == 1) {
         this->device_mode_ = value[0];
         this->update_mode_from_status_();
@@ -564,34 +486,6 @@ ESP_LOGD(TAG, "[%s] OP_MODE device_mode=%u", this->parent_->address_str(), this-
       }
       break;
     }
-/* commentato ignazio
-    case CMD_GET_FAN_SPEED: {
-      // Heat mode uses the heating fan speed (0x21); the other modes use the cooling one (0x20)
-      auto value = find_arg(msg, this->device_mode_ == DEVICE_MODE_HEAT ? 0x21 : 0x20);
-      if (value.size() != 1) {
-        break;
-      }
-      switch (value[0]) {
-        case 0:
-          this->fan_mode = climate::CLIMATE_FAN_AUTO;
-          break;
-        case 1:
-          this->fan_mode = climate::CLIMATE_FAN_LOW;
-          break;
-        case 2:
-        case 3:
-        case 4:
-          this->fan_mode = climate::CLIMATE_FAN_MEDIUM;
-          break;
-        case 5:
-          this->fan_mode = climate::CLIMATE_FAN_HIGH;
-          break;
-        default:
-          break;
-      }
-      break;
-    }
-*/
     case CMD_GET_FAN_SPEED: {
       auto v20 = find_arg(msg, 0x20);
       auto v21 = find_arg(msg, 0x21);
@@ -600,34 +494,23 @@ ESP_LOGD(TAG, "[%s] OP_MODE device_mode=%u", this->parent_->address_str(), this-
                v20.empty() ? 255 : v20[0], static_cast<unsigned>(v20.size()),
                v21.empty() ? 255 : v21[0], static_cast<unsigned>(v21.size()));
 
-      // Heat mode uses the heating fan speed (0x21); the other modes use the cooling one (0x20)
       auto value = find_arg(msg, this->device_mode_ == DEVICE_MODE_HEAT ? 0x21 : 0x20);
       if (value.size() != 1) {
         break;
       }
       switch (value[0]) {
-        case 0:
-          this->fan_mode = climate::CLIMATE_FAN_AUTO;
-          break;
-        case 1:
-          this->fan_mode = climate::CLIMATE_FAN_LOW;
-          break;
+        case 0: this->fan_mode = climate::CLIMATE_FAN_AUTO; break;
+        case 1: this->fan_mode = climate::CLIMATE_FAN_LOW; break;
         case 2:
         case 3:
-        case 4:
-          this->fan_mode = climate::CLIMATE_FAN_MEDIUM;
-          break;
-        case 5:
-          this->fan_mode = climate::CLIMATE_FAN_HIGH;
-          break;
+        case 4: this->fan_mode = climate::CLIMATE_FAN_MEDIUM; break;
+        case 5: this->fan_mode = climate::CLIMATE_FAN_HIGH; break;
         default:
           ESP_LOGW(TAG, "[%s] Unmapped fan speed byte: %u", this->parent_->address_str(), value[0]);
           break;
       }
       break;
     }
-
-// 2026-12-21 deepseek
     case CMD_GET_VENTILATION: {
       auto v20 = find_arg(msg, 0x20);  // modalità ventilazione
       auto v21 = find_arg(msg, 0x21);  // velocità ventola
@@ -640,10 +523,10 @@ ESP_LOGD(TAG, "[%s] OP_MODE device_mode=%u", this->parent_->address_str(), this-
       }
       if (v21.size() == 1) {
         switch (v21[0]) {
-          case 0: this->fan_mode = climate::CLIMATE_FAN_AUTO;   break;
-          case 1: this->fan_mode = climate::CLIMATE_FAN_LOW;    break;
+          case 0: this->fan_mode = climate::CLIMATE_FAN_AUTO; break;
+          case 1: this->fan_mode = climate::CLIMATE_FAN_LOW; break;
           case 3: this->fan_mode = climate::CLIMATE_FAN_MEDIUM; break;
-          case 5: this->fan_mode = climate::CLIMATE_FAN_HIGH;   break;
+          case 5: this->fan_mode = climate::CLIMATE_FAN_HIGH; break;
           default:
             ESP_LOGW(TAG, "[%s] Unmapped VMC fan speed: %u",
                      this->parent_->address_str(), v21[0]);
@@ -652,8 +535,6 @@ ESP_LOGD(TAG, "[%s] OP_MODE device_mode=%u", this->parent_->address_str(), this-
       }
       break;
     }
-
-
     case CMD_GET_SENSOR_INFORMATION: {
       if (auto value = find_arg(msg, 0x40); value.size() == 1) {
         this->current_temperature = static_cast<float>(value[0]);
@@ -668,7 +549,6 @@ ESP_LOGD(TAG, "[%s] OP_MODE device_mode=%u", this->parent_->address_str(), this-
   this->set_timeout(PUBLISH_TIMEOUT_ID, PUBLISH_DELAY_MS, [this]() { this->publish_state(); });
 }
 
-// 2026-12-21 deepseek
 void DaikinMadoka::set_ventilation_mode(uint8_t mode) {
   if (mode > 2) {
     ESP_LOGW(TAG, "[%s] Invalid ventilation mode: %u", this->parent_->address_str(), mode);
@@ -685,5 +565,3 @@ void DaikinMadoka::set_ventilation_mode(uint8_t mode) {
 }
 
 }  // namespace esphome::daikin_madoka
-
-#endif
