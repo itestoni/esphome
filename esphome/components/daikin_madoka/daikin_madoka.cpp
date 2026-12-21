@@ -565,3 +565,5 @@ void DaikinMadoka::set_ventilation_mode(uint8_t mode) {
 }
 
 }  // namespace esphome::daikin_madoka
+
+#endif
