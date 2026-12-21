@@ -4,7 +4,7 @@ import esphome.config_validation as cv
 
 from .climate import daikin_madoka_ns, DaikinMadoka
 
-DEPENDENCIES = ["daikin_madoka"]
+CODEOWNERS = ["@itestoni"]
 
 VentilationModeSelect = daikin_madoka_ns.class_(
     "VentilationModeSelect", select.Select, cg.Component
@@ -13,10 +13,13 @@ VentilationModeSelect = daikin_madoka_ns.class_(
 CONF_DAIKIN_MADOKA_ID = "daikin_madoka_id"
 
 CONFIG_SCHEMA = select.select_schema(VentilationModeSelect).extend(
+    cv.COMPONENT_SCHEMA
+).extend(
     {
         cv.Required(CONF_DAIKIN_MADOKA_ID): cv.use_id(DaikinMadoka),
     }
 )
+
 
 async def to_code(config):
     var = await select.new_select(config, options=["auto", "recupero", "bypass"])
