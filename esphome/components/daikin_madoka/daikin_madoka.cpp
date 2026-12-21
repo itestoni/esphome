@@ -25,6 +25,10 @@ static constexpr uint16_t CMD_SET_FAN_SPEED = 0x4050;
 static constexpr uint16_t CMD_GET_SENSOR_INFORMATION = 0x0110;
 static constexpr uint16_t CMD_SET_FLAG = 0x4000;
 
+// 2026-12-21 deepseek
+static constexpr uint16_t CMD_GET_VENTILATION = 0x0031;
+static constexpr uint16_t CMD_SET_VENTILATION = 0x4031;
+
 // Indexed by the device's operation mode byte
 static constexpr std::array<ClimateMode, 5> DEVICE_MODES{CLIMATE_MODE_FAN_ONLY, CLIMATE_MODE_DRY,
                                                          CLIMATE_MODE_HEAT_COOL, CLIMATE_MODE_COOL, CLIMATE_MODE_HEAT};
