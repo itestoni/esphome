@@ -113,31 +113,38 @@ void DaikinMadoka::control(const ClimateCall &call) {
   }
   auto fan_mode_opt = call.get_fan_mode();
   if (fan_mode_opt.has_value()) {
-    uint8_t fan_mode = fan_mode_opt.value();
     uint8_t fan_mode_out = 255;
-    switch (fan_mode) {
-      case climate::CLIMATE_FAN_AUTO:
-        fan_mode_out = 0;
-        break;
-      case climate::CLIMATE_FAN_LOW:
+    if (this->vmc_mode_) {
+      // VMC only supports Low and High
+      if (fan_mode_opt.value() == climate::CLIMATE_FAN_LOW) {
         fan_mode_out = 1;
-        break;
-      case climate::CLIMATE_FAN_MEDIUM:
-        fan_mode_out = 3;
-        break;
-      case climate::CLIMATE_FAN_HIGH:
+      } else if (fan_mode_opt.value() == climate::CLIMATE_FAN_HIGH) {
         fan_mode_out = 5;
-        break;
-      default:
-        ESP_LOGW(TAG, "Unsupported fan mode: %d", fan_mode);
-        break;
-    }
-    if (fan_mode_out != 255) {
-      if (this->vmc_mode_) {
-        // Only the airflow argument, so the ventilation mode keeps its value
-        this->enqueue_query_(CMD_SET_VENTILATION, std::array<uint8_t, 3>{VENTILATION_ARG_FAN, 0x01, fan_mode_out});
       } else {
-        // Sets the cooling (0x20) and heating (0x21) fan speeds together
+        ESP_LOGW(TAG, "Unsupported VMC fan mode: %d", fan_mode_opt.value());
+      }
+      if (fan_mode_out != 255) {
+        this->enqueue_query_(CMD_SET_VENTILATION, std::array<uint8_t, 3>{VENTILATION_ARG_FAN, 0x01, fan_mode_out});
+      }
+    } else {
+      switch (fan_mode_opt.value()) {
+        case climate::CLIMATE_FAN_AUTO:
+          fan_mode_out = 0;
+          break;
+        case climate::CLIMATE_FAN_LOW:
+          fan_mode_out = 1;
+          break;
+        case climate::CLIMATE_FAN_MEDIUM:
+          fan_mode_out = 3;
+          break;
+        case climate::CLIMATE_FAN_HIGH:
+          fan_mode_out = 5;
+          break;
+        default:
+          ESP_LOGW(TAG, "Unsupported fan mode: %d", fan_mode_opt.value());
+          break;
+      }
+      if (fan_mode_out != 255) {
         this->enqueue_query_(CMD_SET_FAN_SPEED,
                              std::array<uint8_t, 6>{0x20, 0x01, fan_mode_out, 0x21, 0x01, fan_mode_out});
       }
@@ -335,6 +342,7 @@ void DaikinMadoka::send_next_query_() {
   const Query &query = this->query_queue_.front();
   const uint16_t cmd = query.cmd;
   const bool is_set = (cmd & CMD_SET_FLAG) != 0;
+
   // A GET's reply may still be arriving when the next command goes out, so a SET resets only when none is
   if (is_set && !this->get_in_flight_)
     this->assembler_.reset();
@@ -449,22 +457,27 @@ void DaikinMadoka::parse_cb_(std::span<const uint8_t> msg) {
         }
       }
       if (auto value = find_arg(msg, VENTILATION_ARG_FAN); value.size() == 1) {
-        switch (value[0]) {
-          case 0:
-            this->fan_mode = climate::CLIMATE_FAN_AUTO;
-            break;
-          case 1:
-            this->fan_mode = climate::CLIMATE_FAN_LOW;
-            break;
-          case 3:
-            this->fan_mode = climate::CLIMATE_FAN_MEDIUM;
-            break;
-          case 5:
-            this->fan_mode = climate::CLIMATE_FAN_HIGH;
-            break;
-          default:
-            ESP_LOGW(TAG, "[%s] Unmapped ventilation fan speed: %u", this->parent_->address_str(), value[0]);
-            break;
+        if (this->vmc_mode_) {
+          // VMC only supports Low and High. Map 5 to HIGH, anything else to LOW.
+          this->fan_mode = (value[0] == 5) ? climate::CLIMATE_FAN_HIGH : climate::CLIMATE_FAN_LOW;
+        } else {
+          switch (value[0]) {
+            case 0:
+              this->fan_mode = climate::CLIMATE_FAN_AUTO;
+              break;
+            case 1:
+              this->fan_mode = climate::CLIMATE_FAN_LOW;
+              break;
+            case 3:
+              this->fan_mode = climate::CLIMATE_FAN_MEDIUM;
+              break;
+            case 5:
+              this->fan_mode = climate::CLIMATE_FAN_HIGH;
+              break;
+            default:
+              ESP_LOGW(TAG, "[%s] Unmapped ventilation fan speed: %u", this->parent_->address_str(), value[0]);
+              break;
+          }
         }
       }
       break;
